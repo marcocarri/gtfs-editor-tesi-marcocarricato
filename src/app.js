@@ -21,6 +21,7 @@
     let editStops = []; // stop objects {id,name,serviceUri,lat,lng} kept in sync with marker drags
     let editCurrentWkt = null; // latest route WKT (updated on trattaRouteUpdated)
     let pendingTimeUpdateCallback = null; // set by commit(); called by time update modal buttons
+    let pendingStartTimeResolve = null; // set by promptStartTimeIfEmpty(); resolved by #btnConfirmStartTime
     let navAbortController = null; // aborted at the start of each navigation action to cancel stale fetches
     let isLoading = false; // true while any async nav operation is in-flight
     // ----------------------------------
@@ -580,10 +581,10 @@
         const el = container.querySelector('#editError');
         if (msg) {
             el.textContent = msg;
-            el.style.display = 'block';
+            el.style.setProperty('display', 'block', 'important');
         } else {
             el.textContent = '';
-            el.style.display = 'none';
+            el.style.setProperty('display', 'none', 'important');
         }
     };
 
@@ -779,6 +780,67 @@
         showEditError(null);
         removeBusStopPins();
 
+        // ----------------------------------
+        // - CUSTOM MODULES: THESIS - START -
+        // ----------------------------------
+        const promptStartTimeIfEmpty = () => {
+            const isValid = (t) => t !== null && t !== undefined && t !== '-' && t !== '';
+            if (stopCurrentTimes.some(isValid) || editStops.length === 0) {
+                return Promise.resolve();
+            }
+            return new Promise((resolve) => {
+                const modal = container.querySelector('#startTimeModal');
+                const input = container.querySelector('#startTimeInput');
+                if (!modal || !input) {
+                    stopCurrentTimes[0] = '08:00';
+                    resolve();
+                    return;
+                }
+                input.value = '08:00';
+                pendingStartTimeResolve = (chosenTime) => {
+                    stopCurrentTimes[0] = chosenTime || '08:00';
+                    console.log(`[TIMETABLE] Orario iniziale impostato dall'utente -> ${stopCurrentTimes[0]}`);
+                    resolve();
+                };
+                modal.style.display = 'flex';
+                input.focus();
+            });
+        };
+
+        const cancelActiveStopEdit = (idx) => {
+            if (idx < 0) return;
+            const prevLi = container.querySelector(`#editStop-${idx}`);
+            if (prevLi) prevLi.style.removeProperty('background-color');
+
+            const nameInput = container.querySelector(`#editStopName-${idx}`);
+            if (nameInput && nameInput.tagName === 'INPUT') {
+                const spanName = document.createElement('span');
+                spanName.id = `editStopName-${idx}`;
+                spanName.textContent = editStops[idx]?.name || nameInput.value;
+                nameInput.replaceWith(spanName);
+            }
+
+            const timeInput = container.querySelector(`#editStopTime-${idx}`);
+            if (timeInput && timeInput.tagName === 'INPUT') {
+                const wrapper = timeInput.parentElement;
+                const spanTime = document.createElement('span');
+                spanTime.id = `editStopTime-${idx}`;
+                const curr = stopCurrentTimes[idx];
+                spanTime.textContent = curr || '-';
+                spanTime.style.cssText = curr
+                    ? `font-size: 0.8rem !important; white-space: nowrap !important; font-weight: 600 !important; color: ${editRouteColor} !important;`
+                    : 'font-size: 0.8rem !important; white-space: nowrap !important; color: #aaa !important;';
+                if (wrapper && wrapper.parentElement && wrapper.tagName === 'SPAN') {
+                    wrapper.replaceWith(spanTime);
+                } else {
+                    timeInput.replaceWith(spanTime);
+                }
+            }
+        };
+        // ----------------------------------
+        // - CUSTOM MODULES: THESIS -  END  -
+        // ----------------------------------
+
         const params = new URLSearchParams({ route: editRouteUri, requestFrom: 'user', uid: uid });
         let stops = [];
 
@@ -834,6 +896,13 @@
 
             li.appendChild(nameWrapper);
             li.appendChild(timeSpan);
+            li.style.cursor = 'pointer';
+            li.title = 'Clicca per modificare nome o orario';
+            li.addEventListener('click', (ev) => {
+                if (!editMode || activeEditStopIndex === i) return;
+                ev.stopPropagation();
+                activateStopEdit(i);
+            });
             editList.appendChild(li);
         });
 
@@ -903,24 +972,27 @@
                 }
             }
 
-            fetchOsmTransitData(editStops, editRouteUri).then(osmData => {
-                interpolateTimetable(editStops, stopCurrentTimes, 0, osmData);
-                editStops.forEach((s, idx) => {
-                    const timeSpan = container.querySelector(`#editStopTime-${idx}`);
-                    if (timeSpan && stopCurrentTimes[idx]) {
-                        timeSpan.textContent = stopCurrentTimes[idx];
-                        timeSpan.style.cssText = `font-size: 0.8rem !important; white-space: nowrap !important; font-weight: 600 !important; color: ${editRouteColor} !important;`;
-                    }
-                });
-            });
-
             if (timeErrors > 0) {
                 showEditError(`Impossibile caricare gli orari per ${timeErrors} fermat${timeErrors === 1 ? 'a' : 'e'}`);
-            } else if (timesLoaded === 0) {
-                showEditError('Nessun orario disponibile per questa tratta');
             }
         } else if (!editLineName) {
-            showEditError('Nome linea non disponibile — impossibile caricare gli orari');
+            console.warn('[TIMETABLE] Nome linea non disponibile -> richiesto orario iniziale manuale');
+        }
+
+        if (editMode && stops.length > 0) {
+            const [osmData] = await Promise.all([
+                fetchOsmTransitData(editStops, editRouteUri),
+                promptStartTimeIfEmpty()
+            ]);
+            if (!editMode) return;
+            interpolateTimetable(editStops, stopCurrentTimes, 0, osmData);
+            editStops.forEach((s, idx) => {
+                const timeSpan = container.querySelector(`#editStopTime-${idx}`);
+                if (timeSpan && stopCurrentTimes[idx]) {
+                    timeSpan.textContent = stopCurrentTimes[idx];
+                    timeSpan.style.cssText = `font-size: 0.8rem !important; white-space: nowrap !important; font-weight: 600 !important; color: ${editRouteColor} !important;`;
+                }
+            });
         }
     };
 
@@ -933,6 +1005,10 @@
         editCurrentWkt = null;
         pendingTimeUpdateCallback = null;
         container.querySelector('#timeUpdateModal').style.display = 'none';
+        container.querySelector('#startTimeModal').style.display = 'none';
+        if (pendingStartTimeResolve) {
+            pendingStartTimeResolve = null;
+        }
 
         parent.$('body').trigger({ type: 'stopEditTratta', target: MAP_WIDGET_TARGET, passedData: {} });
 
@@ -965,8 +1041,7 @@
         if (activeEditStopIndex === idx) return;
 
         if (activeEditStopIndex >= 0) {
-            const prevLi = container.querySelector(`#editStop-${activeEditStopIndex}`);
-            if (prevLi) prevLi.style.removeProperty('background-color');
+            cancelActiveStopEdit(activeEditStopIndex);
         }
 
         activeEditStopIndex = idx;
@@ -1012,7 +1087,8 @@
                 confirmBtn.style.setProperty('opacity', '0.4', 'important');
                 return false;
             }
-            if (originalTime && input.value < originalTime) {
+            const prevTime = idx > 0 ? stopCurrentTimes[idx - 1] : null;
+            if (prevTime && input.value < prevTime) {
                 input.style.setProperty('border-color', '#dc3545', 'important');
                 input.style.setProperty('outline', '2px solid #dc3545', 'important');
                 confirmBtn.disabled = true;
@@ -1035,21 +1111,44 @@
                 const delta = baseTime ? toMinutes(input.value) - toMinutes(baseTime) : 0;
                 stopCurrentTimes[idx] = input.value;
 
-                if (applyToFollowing && delta !== 0) {
-                    for (let j = idx + 1; j < stopCurrentTimes.length; j++) {
-                        if (stopCurrentTimes[j] == null) continue;
-                        const newTime = toTime(toMinutes(stopCurrentTimes[j]) + delta);
-                        stopCurrentTimes[j] = newTime;
-                        const el = container.querySelector(`#editStopTime-${j}`);
-                        if (el) {
-                            if (el.tagName === 'INPUT') el.value = newTime;
-                            else el.textContent = newTime;
+                if (applyToFollowing) {
+                    const hasMissingFollowing = stopCurrentTimes.slice(idx + 1).some(t => !t);
+                    if (baseTime && !hasMissingFollowing && delta !== 0) {
+                        for (let j = idx + 1; j < stopCurrentTimes.length; j++) {
+                            const shifted = toTime(toMinutes(stopCurrentTimes[j]) + delta);
+                            const prevT = stopCurrentTimes[j - 1];
+                            stopCurrentTimes[j] = (prevT && shifted < prevT) ? prevT : shifted;
+                        }
+                    } else if (!baseTime || hasMissingFollowing) {
+                        interpolateTimetable(editStops, stopCurrentTimes, idx + 1, osmRouteCache);
+                    }
+                    console.log(`[TIMETABLE] Cascata applicata da fermata ${idx + 1} -> ${stopCurrentTimes[idx]}`);
+                }
+
+                // non-blocking GTFS temporal monotonicity check
+                const hasMonotonicityWarning = stopCurrentTimes.some(
+                    (t, k) => k > 0 && t && stopCurrentTimes[k - 1] && t < stopCurrentTimes[k - 1]
+                );
+                if (hasMonotonicityWarning) {
+                    showEditError('Attenzione: almeno un orario è inferiore alla fermata precedente (aggiorna le fermate seguenti o usa la cascata).');
+                } else {
+                    showEditError(null);
+                }
+
+                for (let j = idx + 1; j < editStops.length; j++) {
+                    const el = container.querySelector(`#editStopTime-${j}`);
+                    if (el && stopCurrentTimes[j]) {
+                        if (el.tagName === 'INPUT') el.value = stopCurrentTimes[j];
+                        else {
+                            el.textContent = stopCurrentTimes[j];
+                            el.style.cssText = `font-size: 0.8rem !important; white-space: nowrap !important; font-weight: 600 !important; color: ${editRouteColor} !important;`;
                         }
                     }
                 }
 
                 const nameInput = container.querySelector(`#editStopName-${idx}`);
                 if (nameInput && nameInput.tagName === 'INPUT') {
+                    if (editStops[idx]) editStops[idx].name = nameInput.value;
                     const confirmedName = document.createElement('span');
                     confirmedName.id = `editStopName-${idx}`;
                     confirmedName.textContent = nameInput.value;
@@ -1753,6 +1852,22 @@
         }
     });
 
+    // ----------------------------------
+    // - CUSTOM MODULES: THESIS - START -
+    // ----------------------------------
+    container.querySelector('#btnConfirmStartTime').addEventListener('click', () => {
+        const input = container.querySelector('#startTimeInput');
+        const chosen = input && input.value ? input.value : '08:00';
+        container.querySelector('#startTimeModal').style.display = 'none';
+        if (pendingStartTimeResolve) {
+            pendingStartTimeResolve(chosen);
+            pendingStartTimeResolve = null;
+        }
+    });
+    // ----------------------------------
+    // - CUSTOM MODULES: THESIS -  END  -
+    // ----------------------------------
+
     const agenciesRes = await (async () => {
         try {
             return await (await fetch(apiBase + 'tpl/agencies/')).json();
@@ -1844,5 +1959,4 @@
     // ----------------------------------
     // - CUSTOM MODULES: THESIS -  END  -
     // ----------------------------------
-
 })();
