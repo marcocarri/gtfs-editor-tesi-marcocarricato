@@ -581,10 +581,10 @@
         const el = container.querySelector('#editError');
         if (msg) {
             el.textContent = msg;
-            el.style.display = 'block';
+            el.style.setProperty('display', 'block', 'important');
         } else {
             el.textContent = '';
-            el.style.display = 'none';
+            el.style.setProperty('display', 'none', 'important');
         }
     };
 
@@ -1123,13 +1123,16 @@
                         interpolateTimetable(editStops, stopCurrentTimes, idx + 1, osmRouteCache);
                     }
                     console.log(`[TIMETABLE] Cascata applicata da fermata ${idx + 1} -> ${stopCurrentTimes[idx]}`);
+                }
+
+                // non-blocking GTFS temporal monotonicity check
+                const hasMonotonicityWarning = stopCurrentTimes.some(
+                    (t, k) => k > 0 && t && stopCurrentTimes[k - 1] && t < stopCurrentTimes[k - 1]
+                );
+                if (hasMonotonicityWarning) {
+                    showEditError('Attenzione: almeno un orario è inferiore alla fermata precedente (aggiorna le fermate seguenti o usa la cascata).');
                 } else {
-                    // ensure monotonicity even on single-stop edit
-                    for (let j = idx + 1; j < stopCurrentTimes.length; j++) {
-                        if (stopCurrentTimes[j] && stopCurrentTimes[j] < stopCurrentTimes[j - 1]) {
-                            stopCurrentTimes[j] = stopCurrentTimes[j - 1];
-                        }
-                    }
+                    showEditError(null);
                 }
 
                 for (let j = idx + 1; j < editStops.length; j++) {
