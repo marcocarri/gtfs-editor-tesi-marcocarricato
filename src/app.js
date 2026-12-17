@@ -371,6 +371,7 @@
         }
     };
 
+    /*
     // save & export GTFS-not-normalized json document
     const buildExportJson = () => {
         // generate unique id by using timestamp
@@ -418,7 +419,7 @@
             },
             stop_times: gtfsStopTimes
         };
-    };
+    }; */
 
     // sanitizes KM4City URIs or raw strings into RDF-safe GTFS identifiers
     const sanitizeGtfsId = (rawId, fallback = 'UNKNOWN') => {
@@ -725,9 +726,9 @@
         const btn = container.querySelector('#btnModificaTratta');
         btn.innerHTML = "Modifica tratta";
         btn.disabled = false;
-        btn.style.backgroundColor = '#007bff';
-        btn.style.cursor = 'pointer';
-        btn.style.opacity = '1';
+        btn.style.setProperty('background-color', '#007bff', 'important');
+        btn.style.setProperty('cursor', 'pointer', 'important');
+        btn.style.setProperty('opacity', '1', 'important');
     };
 
     const handleTrattaClick = async (routeUri, wktGeometry, color, lineName = null, routeLabel = '', meta = {}) => {
@@ -1660,7 +1661,7 @@
     });
 
     const openSaveModal = () => {
-        const json = JSON.stringify(buildExportJson(), null, 2);
+        const json = JSON.stringify(buildStandardizedPayload(), null, 2);
         const modal = container.querySelector('#saveModal');
         container.querySelector('#saveJsonOutput').textContent = json;
         modal.style.display = 'flex';
@@ -1713,12 +1714,13 @@
         URL.revokeObjectURL(url);
     };
 
-    container.querySelector('#btnDirectExport').addEventListener('click', handleDirectExport);
+    container.querySelector('#btnDirectExport').addEventListener('click', openSaveModal);
+    container.querySelector('#btnDownloadZip').addEventListener('click', handleDirectExport);
+    container.querySelector('#btnEsciModifica').addEventListener('click', exitEditMode);
     // ----------------------------------
     // - CUSTOM MODULES: THESIS -  END  -
     // ----------------------------------
 
-    container.querySelector('#btnSaveEdit').addEventListener('click', openSaveModal);
     container.querySelector('#btnEsciModifica').addEventListener('click', exitEditMode);
 
     container.querySelector('#btnCloseModal').addEventListener('click', () => {
@@ -1749,17 +1751,6 @@
             pendingTimeUpdateCallback(true);
             pendingTimeUpdateCallback = null;
         }
-    });
-
-    container.querySelector('#btnDownloadJson').addEventListener('click', () => {
-        const text = container.querySelector('#saveJsonOutput').textContent;
-        const blob = new Blob([text], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `tratta_${editLineName || 'export'}_${new Date().toISOString().slice(0, 10)}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
     });
 
     const agenciesRes = await (async () => {
